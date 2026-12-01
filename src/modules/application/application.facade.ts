@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
   UnauthorizedException,
@@ -368,8 +369,20 @@ export class ApplicationFacade {
 
       return response.data;
     } catch (e) {
+      // Tiny refuses invoices that are no longer pending (already sent /
+      // authorized). That is not a failure of the routine: answer 409 so the
+      // scraper can count it as already processed.
+      if (ApplicationFacade.isNotPendingInvoiceError(e?.message)) {
+        throw new ConflictException(e.message);
+      }
       throw new Error(e.message);
     }
+  }
+
+  static isNotPendingInvoiceError(message: unknown): boolean {
+    return /apenas notas pendentes ou rejeitadas podem ser enviadas/i.test(
+      String(message ?? ''),
+    );
   }
 
   async getTinyCookieById(id: number): Promise<object> {

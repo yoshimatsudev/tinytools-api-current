@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { ApplicationFacade } from '../application/application.facade';
 import { WebRepository } from '../web/web.repository';
 import { AddInvoiceDto } from '../application/models/addInvoice.dto';
@@ -403,7 +403,7 @@ export class WebhookService {
       console.log(result);
     } catch (e) {
       // Preserve the original error if it's already a NestJS exception (BadRequestException, UnauthorizedException, NotFoundException, etc.)
-      if (e instanceof BadRequestException || e instanceof UnauthorizedException || e instanceof NotFoundException) {
+      if (e instanceof BadRequestException || e instanceof UnauthorizedException || e instanceof NotFoundException || e instanceof ConflictException) {
         throw e;
       }
       // If it's an Error with a message about redirects, convert it to BadRequestException
