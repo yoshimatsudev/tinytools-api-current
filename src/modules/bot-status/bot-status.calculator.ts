@@ -1,0 +1,151 @@
+import { BotCycle } from './entities/bot-cycle.entity';
+
+/**
+ * running  – a cycle is in progress and the bot reported recently
+ * idle     – last cycle finished fine, waiting for the next cron tick
+ * error    – last cycle failed (e.g. Tiny login rejected)
+ * offline  – the bot stopped reporting (container down, crashed mid-cycle…)
+ * unknown  – the bot never reported anything
+ */
+export type BotState = 'running' | 'idle' | 'error' | 'offline' | 'unknown';
+
+/** Like BotCycleStatus, plus cycles that stopped reporting mid-way. */
+export type EffectiveCycleStatus =
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'interrupted';
+
+export interface StateThresholds {
+  /** A running cycle with no report for this long is considered dead. */
+  runningStaleMs: number;
+  /** A finished bot with no report for this long is considered offline. */
+  offlineAfterMs: number;
+}
+
+export type CycleCounts = Pick<
+  BotCycle,
+  'processed' | 'sent' | 'alreadyProcessed' | 'notFound' | 'failed'
+>;
+
+export interface OutcomePercentages {
+  sent: number | null;
+  alreadyProcessed: number | null;
+  notFound: number | null;
+  failed: number | null;
+}
+
+/** Percentage rounded to one decimal; null when there is nothing to divide. */
+export function percent(part: number, whole: number): number | null {
+  if (!whole) return null;
+  return Math.round((part / whole) * 1000) / 10;
+}
+
+/** How the processed invoices ended up, as % of the processed ones. */
+export function outcomePercentages(counts: CycleCounts): OutcomePercentages {
+  return {
+    sent: percent(counts.sent, counts.processed),
+    alreadyProcessed: percent(counts.alreadyProcessed, counts.processed),
+    notFound: percent(counts.notFound, counts.processed),
+    failed: percent(counts.failed, counts.processed),
+  };
+}
+
+/** % of the invoices listed in this cycle that were already handled. */
+export function progressPercent(
+  cycle: Pick<BotCycle, 'total' | 'processed'>,
+): number | null {
+  if (cycle.total === null || cycle.total === undefined) return null;
+  if (cycle.total === 0) return 100;
+  return Math.min(100, percent(cycle.processed, cycle.total));
+}
+
+function msSince(date: Date, now: Date): number {
+  return now.getTime() - new Date(date).getTime();
+}
+
+export function effectiveCycleStatus(
+  cycle: Pick<BotCycle, 'status' | 'lastReportAt'>,
+  now: Date,
+  thresholds: StateThresholds,
+): EffectiveCycleStatus {
+  if (
+    cycle.status === 'running' &&
+    msSince(cycle.lastReportAt, now) > thresholds.runningStaleMs
+  ) {
+    return 'interrupted';
+  }
+  return cycle.status;
+}
+
+export function resolveBotState(
+  latest: Pick<BotCycle, 'status' | 'lastReportAt'> | undefined,
+  now: Date,
+  thresholds: StateThresholds,
+): BotState {
+  if (!latest) return 'unknown';
+
+  const status = effectiveCycleStatus(latest, now, thresholds);
+  if (status === 'running') return 'running';
+  if (status === 'interrupted') return 'offline';
+  if (msSince(latest.lastReportAt, now) > thresholds.offlineAfterMs) {
+    return 'offline';
+  }
+  return status === 'failed' ? 'error' : 'idle';
+}
+
+export interface CyclesSummary extends CycleCounts {
+  cycles: number;
+  completedCycles: number;
+  failedCycles: number;
+  interruptedCycles: number;
+  percentages: OutcomePercentages;
+}
+
+export function summarizeCycles(
+  cycles: Pick<
+    BotCycle,
+    | 'status'
+    | 'lastReportAt'
+    | 'processed'
+    | 'sent'
+    | 'alreadyProcessed'
+    | 'notFound'
+    | 'failed'
+  >[],
+  now: Date,
+  thresholds: StateThresholds,
+): CyclesSummary {
+  const totals: CycleCounts = {
+    processed: 0,
+    sent: 0,
+    alreadyProcessed: 0,
+    notFound: 0,
+    failed: 0,
+  };
+  let completedCycles = 0;
+  let failedCycles = 0;
+  let interruptedCycles = 0;
+
+  for (const cycle of cycles) {
+    totals.processed += cycle.processed;
+    totals.sent += cycle.sent;
+    totals.alreadyProcessed += cycle.alreadyProcessed;
+    totals.notFound += cycle.notFound;
+    totals.failed += cycle.failed;
+
+    const status = effectiveCycleStatus(cycle, now, thresholds);
+    if (status === 'completed') completedCycles++;
+    if (status === 'failed') failedCycles++;
+    if (status === 'interrupted') interruptedCycles++;
+  }
+
+  return {
+    cycles: cycles.length,
+    completedCycles,
+    failedCycles,
+    interruptedCycles,
+    ...totals,
+    percentages: outcomePercentages(totals),
+  };
+}

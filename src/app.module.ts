@@ -9,6 +9,7 @@ import { getEnvPath } from './envs/env.helper';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmConfigService } from './database/database.providers';
 import { AuthModule } from './modules/auth/auth.module';
+import { BotStatusModule } from './modules/bot-status/bot-status.module';
 
 const envFilePath: string = getEnvPath(`${__dirname}/..`);
 console.log('Environment file path:', envFilePath);
@@ -26,6 +27,7 @@ if (isDocker) {
     ApplicationModule,
     WebModule,
     WebhookModule,
+    BotStatusModule,
     ConfigModule.forRoot({
       envFilePath: isDocker ? undefined : envFilePath,
       isGlobal: true,
