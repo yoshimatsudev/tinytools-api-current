@@ -146,6 +146,11 @@ export class BotStatusService {
       (cycle) => effectiveCycleStatus(cycle, now, thresholds) !== 'running',
     );
     const lastFailed = recent.find((cycle) => cycle.lastError);
+    // A cycle that failed at login never reached the invoices: keep showing
+    // the list from the last cycle that went through all of them.
+    const lastCompleted = recent.find(
+      (cycle) => effectiveCycleStatus(cycle, now, thresholds) === 'completed',
+    );
 
     return {
       bot: name,
@@ -157,11 +162,11 @@ export class BotStatusService {
       lastError: lastFailed
         ? { at: lastFailed.lastReportAt, message: lastFailed.lastError }
         : null,
-      // Invoices refused by Tiny in the last finished cycle: they stay on
+      // Invoices refused by Tiny in the last completed cycle: they stay on
       // Tiny's pending list until someone fixes them by hand.
       needsAttention: {
-        at: lastFinished?.finishedAt ?? lastFinished?.lastReportAt ?? null,
-        invoices: lastFinished?.attention ?? [],
+        at: lastCompleted?.finishedAt ?? lastCompleted?.lastReportAt ?? null,
+        invoices: lastCompleted?.attention ?? [],
       },
       last24h: summarizeCycles(last24h, now, thresholds),
       recentCycles: recent.map(serialize),
