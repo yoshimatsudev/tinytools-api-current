@@ -25,7 +25,7 @@ export interface StateThresholds {
 
 export type CycleCounts = Pick<
   BotCycle,
-  'processed' | 'sent' | 'alreadyProcessed' | 'notFound' | 'failed'
+  'processed' | 'sent' | 'alreadyProcessed' | 'notFound' | 'failed' | 'rejected'
 >;
 
 export interface OutcomePercentages {
@@ -33,6 +33,7 @@ export interface OutcomePercentages {
   alreadyProcessed: number | null;
   notFound: number | null;
   failed: number | null;
+  rejected: number | null;
 }
 
 /** Percentage rounded to one decimal; null when there is nothing to divide. */
@@ -48,6 +49,7 @@ export function outcomePercentages(counts: CycleCounts): OutcomePercentages {
     alreadyProcessed: percent(counts.alreadyProcessed, counts.processed),
     notFound: percent(counts.notFound, counts.processed),
     failed: percent(counts.failed, counts.processed),
+    rejected: percent(counts.rejected ?? 0, counts.processed),
   };
 }
 
@@ -112,6 +114,7 @@ export function summarizeCycles(
     | 'alreadyProcessed'
     | 'notFound'
     | 'failed'
+    | 'rejected'
   >[],
   now: Date,
   thresholds: StateThresholds,
@@ -122,6 +125,7 @@ export function summarizeCycles(
     alreadyProcessed: 0,
     notFound: 0,
     failed: 0,
+    rejected: 0,
   };
   let completedCycles = 0;
   let failedCycles = 0;
@@ -133,6 +137,7 @@ export function summarizeCycles(
     totals.alreadyProcessed += cycle.alreadyProcessed;
     totals.notFound += cycle.notFound;
     totals.failed += cycle.failed;
+    totals.rejected += cycle.rejected ?? 0;
 
     const status = effectiveCycleStatus(cycle, now, thresholds);
     if (status === 'completed') completedCycles++;

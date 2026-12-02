@@ -4,7 +4,8 @@ import { AuthService } from './auth.service';
 import { JwtModule } from '@nestjs/jwt';
 import { AuthController } from './auth.controller';
 import { WebModule } from '../web/web.module';
-import { jwtConstants } from './constants';
+import { ConfigService } from '@nestjs/config';
+import { jwtConstants, jwtSecretFrom } from './constants';
 import { SharedModule } from '../application/shared.module';
 import { EntitiesModule } from '../web/typeorm.module';
 
@@ -13,10 +14,13 @@ import { EntitiesModule } from '../web/typeorm.module';
     WebModule,
     SharedModule,
     EntitiesModule,
-    JwtModule.register({
+    JwtModule.registerAsync({
       global: true,
-      secret: jwtConstants.secret,
-      signOptions: { expiresIn: jwtConstants.expiration },
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        secret: jwtSecretFrom(config),
+        signOptions: { expiresIn: jwtConstants.expiration },
+      }),
     }),
   ],
   providers: [AuthService],

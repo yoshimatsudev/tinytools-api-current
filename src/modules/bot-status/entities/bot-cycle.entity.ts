@@ -2,6 +2,12 @@ import { Column, Entity, PrimaryColumn } from 'typeorm';
 
 export type BotCycleStatus = 'running' | 'completed' | 'failed';
 
+/** An invoice Tiny refused because of its data, with Tiny's reason. */
+export interface AttentionItem {
+  id: string;
+  message: string;
+}
+
 /**
  * One execution ("ciclo") of a scraper bot: login on Tiny, list pending
  * invoices and send each one to /webhook/startRoutine. The bot reports a full
@@ -49,6 +55,14 @@ export class BotCycle {
 
   @Column({ name: 'failed', type: 'integer', default: 0 })
   failed: number;
+
+  /** Refused by Tiny because of the invoice data: needs a manual fix. */
+  @Column({ name: 'rejected', type: 'integer', default: 0 })
+  rejected: number;
+
+  /** The refused invoices of this cycle and why (latest list wins). */
+  @Column({ name: 'attention', type: 'jsonb', nullable: true })
+  attention: AttentionItem[] | null;
 
   @Column({ name: 'last_error', type: 'text', nullable: true })
   lastError: string | null;

@@ -1,4 +1,7 @@
-import { ConflictException } from '@nestjs/common';
+import {
+  ConflictException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { ApplicationFacade } from './application.facade';
 import { ApplicationService } from './application.service';
 
@@ -25,14 +28,41 @@ describe('ApplicationFacade.sendInvoice', () => {
     await expect(call).rejects.toThrow(NOT_PENDING);
   });
 
-  it('keeps other Tiny errors as plain errors (HTTP 500)', async () => {
+  it('answers 422 with a clean reason when Tiny refuses the invoice data', async () => {
+    jest
+      .spyOn(service, 'sendARequest')
+      .mockRejectedValue(
+        new Error(
+          "A nota fiscal não foi enviada, pois contêm erros <strong>Item 11</strong> - Campo 'vUnCom': [ 'pattern'] O valor '-0.02'",
+        ),
+      );
+
+    const call = facade.sendInvoice('key', 123, 'N');
+
+    await expect(call).rejects.toBeInstanceOf(UnprocessableEntityException);
+    await expect(call).rejects.toThrow(
+      "A nota fiscal não foi enviada, pois contêm erros Item 11 - Campo 'vUnCom': [ 'pattern'] O valor '-0.02'",
+    );
+  });
+
+  it('answers 422 for a missing address field too', async () => {
     const message =
       'A nota fiscal não foi enviada, pois contêm erros O campo "Bairro" não foi preenchido ou está inválido.';
+    jest.spyOn(service, 'sendARequest').mockRejectedValue(new Error(message));
+
+    await expect(facade.sendInvoice('key', 123, 'N')).rejects.toThrow(
+      new UnprocessableEntityException(message),
+    );
+  });
+
+  it('keeps other Tiny errors as plain errors (HTTP 500)', async () => {
+    const message = 'Serviço da SEFAZ indisponível no momento';
     jest.spyOn(service, 'sendARequest').mockRejectedValue(new Error(message));
 
     const call = facade.sendInvoice('key', 123, 'N');
 
     await expect(call).rejects.not.toBeInstanceOf(ConflictException);
+    await expect(call).rejects.not.toBeInstanceOf(UnprocessableEntityException);
     await expect(call).rejects.toThrow(message);
   });
 

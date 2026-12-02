@@ -1,4 +1,7 @@
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsIn,
   IsInt,
   IsISO8601,
@@ -8,6 +11,7 @@ import {
   Matches,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BotCycleStatus } from '../entities/bot-cycle.entity';
@@ -17,6 +21,18 @@ export const BOT_CYCLE_STATUSES: BotCycleStatus[] = [
   'completed',
   'failed',
 ];
+
+export class AttentionItemDto {
+  @ApiProperty({ example: '996792281' })
+  @IsString()
+  @Matches(/^[0-9]{1,20}$/)
+  id: string;
+
+  @ApiProperty()
+  @IsString()
+  @MaxLength(2000)
+  message: string;
+}
 
 /** Full snapshot of a cycle, sent by the scraper after every step. */
 export class ReportBotCycleDto {
@@ -78,6 +94,21 @@ export class ReportBotCycleDto {
   @IsInt()
   @Min(0)
   failed: number;
+
+  /** Optional so bots without this field keep reporting. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  rejected?: number;
+
+  @ApiPropertyOptional({ type: [AttentionItemDto] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => AttentionItemDto)
+  attention?: AttentionItemDto[];
 
   @ApiPropertyOptional()
   @IsOptional()

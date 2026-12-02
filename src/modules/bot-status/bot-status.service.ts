@@ -1,7 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { timingSafeEqual } from 'crypto';
 import { LessThan, MoreThanOrEqual, Repository } from 'typeorm';
 import { WebRepository } from '../web/web.repository';
 import {
@@ -33,21 +32,6 @@ export class BotStatusService {
     private readonly config: ConfigService,
   ) {}
 
-  /**
-   * Optional shared secret between the scraper and the API. When
-   * BOT_REPORT_TOKEN is not set the endpoint stays open, like /webhook.
-   */
-  assertReportToken(provided: string | undefined): void {
-    const expected = this.config.get<string>('BOT_REPORT_TOKEN');
-    if (!expected) return;
-
-    const a = Buffer.from(provided ?? '');
-    const b = Buffer.from(expected);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) {
-      throw new UnauthorizedException('Invalid bot token');
-    }
-  }
-
   async report(dto: ReportBotCycleDto): Promise<void> {
     const now = new Date();
 
@@ -66,6 +50,13 @@ export class BotStatusService {
         alreadyProcessed: dto.alreadyProcessed,
         notFound: dto.notFound,
         failed: dto.failed,
+        rejected: dto.rejected ?? 0,
+        attention: dto.attention
+          ? dto.attention.map(({ id, message }) => ({
+              id,
+              message: message.slice(0, MAX_ERROR_LENGTH),
+            }))
+          : null,
         lastError: dto.lastError ? dto.lastError.slice(0, MAX_ERROR_LENGTH) : null,
         cron: dto.cron ?? null,
       },
@@ -143,6 +134,7 @@ export class BotStatusService {
       alreadyProcessed: cycle.alreadyProcessed,
       notFound: cycle.notFound,
       failed: cycle.failed,
+      rejected: cycle.rejected,
       lastError: cycle.lastError,
       progressPercent: progressPercent(cycle),
       percentages: outcomePercentages(cycle),
@@ -165,6 +157,12 @@ export class BotStatusService {
       lastError: lastFailed
         ? { at: lastFailed.lastReportAt, message: lastFailed.lastError }
         : null,
+      // Invoices refused by Tiny in the last finished cycle: they stay on
+      // Tiny's pending list until someone fixes them by hand.
+      needsAttention: {
+        at: lastFinished?.finishedAt ?? lastFinished?.lastReportAt ?? null,
+        invoices: lastFinished?.attention ?? [],
+      },
       last24h: summarizeCycles(last24h, now, thresholds),
       recentCycles: recent.map(serialize),
     };

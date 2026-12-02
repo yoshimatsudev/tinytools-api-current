@@ -4,6 +4,10 @@ import { Repository } from 'typeorm';
 import { User } from './models/entities/user.entity';
 import { Product } from './models/entities/product.entity';
 import { SignInDto } from './models/dto/signIn.dto';
+import { ConfigService } from '@nestjs/config';
+import { EntityNotFoundError } from 'typeorm';
+import { hashPassword, isPasswordHash, verifyPassword } from '../security/password-hash';
+import { decryptSecret, encryptSecret } from '../security/secret-box';
 
 @Injectable()
 export class WebRepository {
@@ -13,10 +17,17 @@ export class WebRepository {
 
     @InjectRepository(Product)
     private readonly productsRepository: Repository<Product>,
+
+    private readonly config: ConfigService,
   ) {}
 
+  /** Key used to encrypt users.tinyPassword at rest (env TINY_PASSWORD_KEY). */
+  private tinyPasswordKey(): string | undefined {
+    return this.config.get<string>('TINY_PASSWORD_KEY') || undefined;
+  }
+
   async getTinyKeysByUserId(id: number): Promise<object> {
-    return await this.userRepository.findOne({
+    const keys = await this.userRepository.findOne({
       select: {
         tinyLogin: true,
         tinyPassword: true,
@@ -25,6 +36,10 @@ export class WebRepository {
         id: id,
       },
     });
+    if (keys?.tinyPassword) {
+      keys.tinyPassword = decryptSecret(keys.tinyPassword, this.tinyPasswordKey());
+    }
+    return keys;
   }
 
   async getApiKeyByUserId(id: number): Promise<object> {
@@ -81,18 +96,27 @@ export class WebRepository {
     username: string,
     password: string,
   ): Promise<object> {
-    return await this.userRepository.save({
+    const saved = await this.userRepository.save({
       id: id,
       tinyLogin: username,
-      tinyPassword: password,
+      tinyPassword: encryptSecret(password, this.tinyPasswordKey()),
     });
+    // Never hand the stored (encrypted) value back to the caller.
+    return { id: saved.id, tinyLogin: saved.tinyLogin };
   }
 
+  /**
+   * Finds the user by username and checks the password against the stored
+   * hash. Legacy plain-text passwords still work and are replaced by a hash
+   * on the first successful login. Throws (like findOneOrFail did) when the
+   * login is wrong.
+   */
   async getUserByUserAndPassword(info: SignInDto): Promise<User> {
-    return await this.userRepository.findOneOrFail({
+    const candidates = await this.userRepository.find({
       select: {
         id: true,
         username: true,
+        password: true,
         name: true,
         email: true,
         role: true,
@@ -100,9 +124,23 @@ export class WebRepository {
       },
       where: {
         username: info.username,
-        password: info.password,
       },
     });
+
+    for (const candidate of candidates) {
+      if (!(await verifyPassword(info.password, candidate.password))) continue;
+
+      if (!isPasswordHash(candidate.password)) {
+        await this.userRepository.update(
+          { id: candidate.id },
+          { password: await hashPassword(info.password) },
+        );
+      }
+      const { password, ...user } = candidate;
+      return user as User;
+    }
+
+    throw new EntityNotFoundError(User, { username: info.username });
   }
 
   async getUserById(id: number): Promise<User> {

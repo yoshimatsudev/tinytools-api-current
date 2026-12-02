@@ -22,7 +22,8 @@ const counts = (
   alreadyProcessed = 0,
   notFound = 0,
   failed = 0,
-) => ({ processed, sent, alreadyProcessed, notFound, failed });
+  rejected = 0,
+) => ({ processed, sent, alreadyProcessed, notFound, failed, rejected });
 
 describe('percent', () => {
   it('rounds to one decimal', () => {
@@ -37,12 +38,18 @@ describe('percent', () => {
 
 describe('outcomePercentages', () => {
   it('splits processed invoices by outcome', () => {
-    expect(outcomePercentages(counts(40, 30, 6, 2, 2))).toEqual({
-      sent: 75,
+    expect(outcomePercentages(counts(40, 26, 6, 2, 2, 4))).toEqual({
+      sent: 65,
       alreadyProcessed: 15,
       notFound: 5,
       failed: 5,
+      rejected: 10,
     });
+  });
+
+  it('treats a missing rejected counter (older rows) as zero', () => {
+    const { rejected, ...withoutRejected } = counts(10, 10);
+    expect(outcomePercentages(withoutRejected as any).rejected).toBe(0);
   });
 
   it('is all null before anything was processed', () => {
@@ -51,6 +58,7 @@ describe('outcomePercentages', () => {
       alreadyProcessed: null,
       notFound: null,
       failed: null,
+      rejected: null,
     });
   });
 });
@@ -163,7 +171,7 @@ describe('summarizeCycles', () => {
     const summary = summarizeCycles(
       [
         { status: 'running', lastReportAt: minutesAgo(1), ...counts(10, 8, 2) },
-        { status: 'completed', lastReportAt: minutesAgo(40), ...counts(50, 40, 5, 0, 5) },
+        { status: 'completed', lastReportAt: minutesAgo(40), ...counts(50, 38, 5, 0, 5, 2) },
         { status: 'failed', lastReportAt: minutesAgo(80), ...counts(0, 0) },
         { status: 'running', lastReportAt: minutesAgo(200), ...counts(40, 32, 3, 5) },
       ],
@@ -177,11 +185,12 @@ describe('summarizeCycles', () => {
       failedCycles: 1,
       interruptedCycles: 1,
       processed: 100,
-      sent: 80,
+      sent: 78,
       alreadyProcessed: 10,
       notFound: 5,
       failed: 5,
-      percentages: { sent: 80, alreadyProcessed: 10, notFound: 5, failed: 5 },
+      rejected: 2,
+      percentages: { sent: 78, alreadyProcessed: 10, notFound: 5, failed: 5, rejected: 2 },
     });
   });
 

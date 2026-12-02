@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  UnprocessableEntityException,
   Injectable,
   NotFoundException,
   UnauthorizedException,
@@ -375,8 +376,28 @@ export class ApplicationFacade {
       if (ApplicationFacade.isNotPendingInvoiceError(e?.message)) {
         throw new ConflictException(e.message);
       }
+      // Tiny validated the invoice and refused it because of its data
+      // (missing address field, invalid item value…). Retrying does not help
+      // until someone fixes the invoice: answer 422 with Tiny's reason.
+      if (ApplicationFacade.isInvoiceDataError(e?.message)) {
+        throw new UnprocessableEntityException(
+          ApplicationFacade.plainText(e.message),
+        );
+      }
       throw new Error(e.message);
     }
+  }
+
+  static isInvoiceDataError(message: unknown): boolean {
+    return /n[aã]o foi enviada,? pois cont[eê]m erros/i.test(String(message ?? ''));
+  }
+
+  /** Tiny's messages come with HTML (<strong>Item 11</strong>…). */
+  static plainText(message: unknown): string {
+    return String(message ?? '')
+      .replace(/<[^>]*>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
   static isNotPendingInvoiceError(message: unknown): boolean {

@@ -2,7 +2,6 @@ import {
   Body,
   Controller,
   Get,
-  Headers,
   HttpCode,
   Post,
   Request,
@@ -10,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ApiHeader, ApiTags } from '@nestjs/swagger';
 import { AuthGuard } from '../auth/auth.guard';
+import { BOT_TOKEN_HEADER, BotTokenGuard } from '../auth/bot-token.guard';
 import { BotStatusService } from './bot-status.service';
 import { ReportBotCycleDto } from './dto/report-bot-cycle.dto';
 
@@ -19,14 +19,11 @@ export class BotStatusController {
   constructor(private readonly botStatusService: BotStatusService) {}
 
   /** Called by the scraper (tiny-scrap-2) after every step of a cycle. */
+  @UseGuards(BotTokenGuard)
   @Post('bot/report')
   @HttpCode(204)
-  @ApiHeader({ name: 'x-bot-token', required: false })
-  async report(
-    @Headers('x-bot-token') token: string | undefined,
-    @Body() body: ReportBotCycleDto,
-  ): Promise<void> {
-    this.botStatusService.assertReportToken(token);
+  @ApiHeader({ name: BOT_TOKEN_HEADER, required: false })
+  async report(@Body() body: ReportBotCycleDto): Promise<void> {
     await this.botStatusService.report(body);
   }
 

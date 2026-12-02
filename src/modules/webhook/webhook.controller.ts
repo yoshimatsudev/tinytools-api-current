@@ -1,5 +1,6 @@
-import { Body, Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, Post, Query, UseGuards } from '@nestjs/common';
+import { ApiHeader, ApiTags } from '@nestjs/swagger';
+import { BOT_TOKEN_HEADER, BotTokenGuard } from '../auth/bot-token.guard';
 import { WebhookService } from './webhook.service';
 
 @ApiTags('Webhook')
@@ -37,6 +38,9 @@ export class WebhookController {
     return 'webhook received';
   }
 
+  /** Called by the scraper bots; it changes and sends invoices, so it needs the bot token. */
+  @UseGuards(BotTokenGuard)
+  @ApiHeader({ name: BOT_TOKEN_HEADER, required: false })
   @HttpCode(200)
   @Get('startRoutine')
   async start_routine(
