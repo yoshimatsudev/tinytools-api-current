@@ -6,6 +6,7 @@ import { AddInvoiceDto } from './models/addInvoice.dto';
 import * as cheerio from 'cheerio';
 import { wrapper } from 'axios-cookiejar-support';
 import * as http from 'http';
+import * as http2 from 'http2';
 import * as https from 'https';
 
 // Custom HTTP/HTTPS agents that force IPv4 resolution
@@ -23,6 +24,69 @@ const httpsAgent = new https.Agent({
   keepAliveMsecs: 1000,
   timeout: 30000,
 });
+
+const LOGIN_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:120.0) Gecko/20100101 Firefox/120.0';
+const LOGIN_ACCEPT =
+  'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8';
+
+// Since 2026-12-10 Tiny's Cloudflare answers 403 "Sorry, you have been blocked"
+// to the login form POST when it arrives over HTTP/1.1, which is all axios
+// speaks in Node. The same POST over HTTP/2 goes through, so the login form is
+// sent with node:http2. The body is read as text (no Accept-Encoding is sent).
+function postFormOverHttp2(
+  url: string,
+  body: string,
+  headers: Record<string, string>,
+): Promise<{ status: number; headers: http2.IncomingHttpHeaders; data: string }> {
+  const target = new URL(url);
+  const requestHeaders = Object.fromEntries(
+    Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]),
+  );
+
+  return new Promise((resolve, reject) => {
+    const session = http2.connect(target.origin, {
+      family: 4, // Force IPv4, like the HTTP/1.1 agents above
+    } as http2.SecureClientSessionOptions);
+    const fail = (error: Error) => {
+      session.destroy();
+      reject(error);
+    };
+    session.on('error', fail);
+    session.setTimeout(60000, () => {
+      fail(
+        Object.assign(
+          new Error(`timeout of 60000ms exceeded (HTTP/2 POST ${target.host}) ETIMEDOUT`),
+          { code: 'ETIMEDOUT' },
+        ),
+      );
+    });
+
+    const req = session.request({
+      ...requestHeaders,
+      ':method': 'POST',
+      ':path': target.pathname + target.search,
+      'content-length': Buffer.byteLength(body),
+    });
+    let status = 0;
+    let responseHeaders: http2.IncomingHttpHeaders = {};
+    let data = '';
+    req.setEncoding('utf8');
+    req.on('response', (h) => {
+      status = Number(h[':status']);
+      responseHeaders = h;
+    });
+    req.on('data', (chunk: string) => {
+      data += chunk;
+    });
+    req.on('end', () => {
+      session.close();
+      resolve({ status, headers: responseHeaders, data });
+    });
+    req.on('error', fail);
+    req.end(body);
+  });
+}
 
 @Injectable()
 export class ApplicationService {
@@ -155,19 +219,43 @@ export class ApplicationService {
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
         // console.log('Starting to send YRequest for login');
-        const response = await yRequestClient.post(dynamicUrl, form, {
-          headers: {
-            cookie: params.toString() + `; tinyuser=${username};`,
-            Host: 'accounts.tiny.com.br',
-            'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:120.0) Gecko/20100101 Firefox/120.0',
-            Accept:
-              'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.5',
-            'Accept-Encoding': 'gzip, deflate, br',
-            'Content-Type': 'application/x-www-form-urlencoded',
-          },
+        // Login form over HTTP/2 (see postFormOverHttp2)
+        const loginResponse = await postFormOverHttp2(dynamicUrl, form, {
+          cookie: params.toString() + `; tinyuser=${username};`,
+          'User-Agent': LOGIN_USER_AGENT,
+          Accept: LOGIN_ACCEPT,
+          'Accept-Language': 'en-US,en;q=0.5',
+          'Content-Type': 'application/x-www-form-urlencoded',
         });
+
+        if (loginResponse.status >= 400) {
+          const blockedBy = /cloudflare/i.test(loginResponse.data)
+            ? ' (bloqueado pela Cloudflare do Tiny)'
+            : '';
+          throw new BadRequestException(
+            `Login no Tiny respondeu HTTP ${loginResponse.status}${blockedBy}`,
+          );
+        }
+
+        // Keycloak answers a good login with a redirect to erp.tiny.com.br/login?code=…;
+        // follow it over HTTP/1.1 as before. A wrong password answers 200 with the
+        // login page again.
+        const location = loginResponse.headers.location;
+        const response: AxiosResponse = location
+          ? await yRequestClient.get(new URL(String(location), dynamicUrl).toString(), {
+              headers: {
+                'User-Agent': LOGIN_USER_AGENT,
+                Accept: LOGIN_ACCEPT,
+                'Accept-Language': 'en-US,en;q=0.5',
+              },
+            })
+          : ({
+              data: loginResponse.data,
+              headers: {
+                'set-cookie': [].concat(loginResponse.headers['set-cookie'] || []),
+              },
+              request: { res: { responseUrl: dynamicUrl } },
+            } as unknown as AxiosResponse);
 
         if (response.data?.retorno?.codigo_erro) {
           console.log('response.data?.retorno?.codigo_erro');
