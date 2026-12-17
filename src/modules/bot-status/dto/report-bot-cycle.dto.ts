@@ -5,6 +5,7 @@ import {
   IsIn,
   IsInt,
   IsISO8601,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -20,6 +21,7 @@ export const BOT_CYCLE_STATUSES: BotCycleStatus[] = [
   'running',
   'completed',
   'failed',
+  'paused',
 ];
 
 export class AttentionItemDto {
@@ -109,6 +111,12 @@ export class ReportBotCycleDto {
   @ValidateNested({ each: true })
   @Type(() => AttentionItemDto)
   attention?: AttentionItemDto[];
+
+  /** Invoices left pending because their marketplace is paused ({ shopee: 12 }). */
+  @ApiPropertyOptional({ example: { shopee: 12 } })
+  @IsOptional()
+  @IsObject()
+  skipped?: Record<string, number>;
 
   @ApiPropertyOptional()
   @IsOptional()

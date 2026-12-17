@@ -1,9 +1,13 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Inject, Injectable, NotFoundException, UnauthorizedException, UnprocessableEntityException } from '@nestjs/common';
 import { ApplicationFacade } from '../application/application.facade';
 import { WebRepository } from '../web/web.repository';
 import { AddInvoiceDto } from '../application/models/addInvoice.dto';
 import { UserKeysDto } from './models/userKeys.dto';
 import { WebService } from '../web/web.service';
+import { BotPauseService } from '../bot-status/bot-pause.service';
+
+/** HTTP 423 Locked: the invoice was not sent because of a pause on the panel. */
+export const LOCKED = 423;
 
 @Injectable()
 export class WebhookService {
@@ -12,6 +16,7 @@ export class WebhookService {
     private readonly applicationFacade: ApplicationFacade,
     private readonly webRepository: WebRepository,
     private readonly webService: WebService,
+    private readonly botPauseService: BotPauseService,
   ) {}
 
   private getCrtByStore(storeName: string): number {
@@ -33,6 +38,19 @@ export class WebhookService {
     forceItemRewrite = false,
   ) {
     const storeName = id.substring(0, 1) === '1' ? 'goldtech' : 'megatech';
+
+    // Paused on the panel: the bot already skips these, this covers a pause
+    // set while it was sending. Simulations (dryRun/analyzeOnly) still run.
+    if (!dryRun && !analyzeOnly) {
+      const blocked = await this.botPauseService.blockedReason(storeName, store);
+      if (blocked) {
+        throw new HttpException(
+          { statusCode: LOCKED, message: blocked, paused: true },
+          LOCKED,
+        );
+      }
+    }
+
     const userKeys = await this.webRepository.getApiKeyAndIdByName(storeName);
 
     const keys = new UserKeysDto(userKeys);

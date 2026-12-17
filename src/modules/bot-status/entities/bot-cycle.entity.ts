@@ -1,6 +1,7 @@
 import { Column, Entity, PrimaryColumn } from 'typeorm';
 
-export type BotCycleStatus = 'running' | 'completed' | 'failed';
+/** paused: the bot skipped the cycle (or stopped mid-way) because of a pause set on the panel. */
+export type BotCycleStatus = 'running' | 'completed' | 'failed' | 'paused';
 
 /** An invoice Tiny refused because of its data, with Tiny's reason. */
 export interface AttentionItem {
@@ -63,6 +64,13 @@ export class BotCycle {
   /** The refused invoices of this cycle and why (latest list wins). */
   @Column({ name: 'attention', type: 'jsonb', nullable: true })
   attention: AttentionItem[] | null;
+
+  /**
+   * Invoices left pending on Tiny because their marketplace was paused,
+   * per marketplace ({ shopee: 12 }).
+   */
+  @Column({ name: 'skipped', type: 'jsonb', nullable: true })
+  skipped: Record<string, number> | null;
 
   @Column({ name: 'last_error', type: 'text', nullable: true })
   lastError: string | null;

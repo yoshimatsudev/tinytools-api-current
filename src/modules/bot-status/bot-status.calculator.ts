@@ -5,15 +5,23 @@ import { BotCycle } from './entities/bot-cycle.entity';
  * idle     – last cycle finished fine, waiting for the next cron tick
  * error    – last cycle failed (e.g. Tiny login rejected)
  * offline  – the bot stopped reporting (container down, crashed mid-cycle…)
+ * paused   – paused on the panel: the bot does not log in nor send invoices
  * unknown  – the bot never reported anything
  */
-export type BotState = 'running' | 'idle' | 'error' | 'offline' | 'unknown';
+export type BotState =
+  | 'running'
+  | 'idle'
+  | 'error'
+  | 'offline'
+  | 'paused'
+  | 'unknown';
 
 /** Like BotCycleStatus, plus cycles that stopped reporting mid-way. */
 export type EffectiveCycleStatus =
   | 'running'
   | 'completed'
   | 'failed'
+  | 'paused'
   | 'interrupted';
 
 export interface StateThresholds {
@@ -93,7 +101,25 @@ export function resolveBotState(
   if (msSince(latest.lastReportAt, now) > thresholds.offlineAfterMs) {
     return 'offline';
   }
+  if (status === 'paused') return 'paused';
   return status === 'failed' ? 'error' : 'idle';
+}
+
+/**
+ * A pause set on the panel wins over the last cycle as soon as it is set,
+ * before the bot's next tick reports it. A running cycle keeps "running"
+ * (it stops after the invoice being sent) and a dead bot keeps "offline".
+ */
+export function applyPause(state: BotState, wholeBotPaused: boolean): BotState {
+  if (!wholeBotPaused) return state === 'paused' ? 'idle' : state;
+  return state === 'running' || state === 'offline' ? state : 'paused';
+}
+
+/** A tick skipped while the whole bot was paused: it never listed invoices. */
+export function isIdlePauseCycle(
+  cycle: Pick<BotCycle, 'status' | 'total'>,
+): boolean {
+  return cycle.status === 'paused' && cycle.total === null;
 }
 
 export interface CyclesSummary extends CycleCounts {
@@ -101,6 +127,7 @@ export interface CyclesSummary extends CycleCounts {
   completedCycles: number;
   failedCycles: number;
   interruptedCycles: number;
+  pausedCycles: number;
   percentages: OutcomePercentages;
 }
 
@@ -130,6 +157,7 @@ export function summarizeCycles(
   let completedCycles = 0;
   let failedCycles = 0;
   let interruptedCycles = 0;
+  let pausedCycles = 0;
 
   for (const cycle of cycles) {
     totals.processed += cycle.processed;
@@ -143,6 +171,7 @@ export function summarizeCycles(
     if (status === 'completed') completedCycles++;
     if (status === 'failed') failedCycles++;
     if (status === 'interrupted') interruptedCycles++;
+    if (status === 'paused') pausedCycles++;
   }
 
   return {
@@ -150,6 +179,7 @@ export function summarizeCycles(
     completedCycles,
     failedCycles,
     interruptedCycles,
+    pausedCycles,
     ...totals,
     percentages: outcomePercentages(totals),
   };

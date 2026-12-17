@@ -3,9 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { LessThan, MoreThanOrEqual, Repository } from 'typeorm';
 import { WebRepository } from '../web/web.repository';
+import { ADMIN_ROLE, BotPauseService, controlFrom } from './bot-pause.service';
 import {
+  applyPause,
   BotState,
   effectiveCycleStatus,
+  isIdlePauseCycle,
   outcomePercentages,
   progressPercent,
   resolveBotState,
@@ -14,11 +17,11 @@ import {
 } from './bot-status.calculator';
 import { ReportBotCycleDto } from './dto/report-bot-cycle.dto';
 import { BotCycle } from './entities/bot-cycle.entity';
+import { WHOLE_BOT } from './entities/bot-pause.entity';
+import { MARKETPLACES, sanitizeSkipped } from './marketplaces';
 
 const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
-/** users.role at or above this value see every bot (admin). */
-const ADMIN_ROLE = 10;
 const RECENT_CYCLES = 10;
 const RETENTION_DAYS = 30;
 const MAX_ERROR_LENGTH = 2000;
@@ -30,6 +33,7 @@ export class BotStatusService {
     private readonly cycles: Repository<BotCycle>,
     private readonly webRepository: WebRepository,
     private readonly config: ConfigService,
+    private readonly botPauseService: BotPauseService,
   ) {}
 
   async report(dto: ReportBotCycleDto): Promise<void> {
@@ -57,6 +61,7 @@ export class BotStatusService {
               message: message.slice(0, MAX_ERROR_LENGTH),
             }))
           : null,
+        skipped: sanitizeSkipped(dto.skipped),
         lastError: dto.lastError ? dto.lastError.slice(0, MAX_ERROR_LENGTH) : null,
         cron: dto.cron ?? null,
       },
@@ -135,16 +140,28 @@ export class BotStatusService {
       notFound: cycle.notFound,
       failed: cycle.failed,
       rejected: cycle.rejected,
+      skipped: cycle.skipped ?? null,
       lastError: cycle.lastError,
       progressPercent: progressPercent(cycle),
       percentages: outcomePercentages(cycle),
     });
 
+    const pauses = await this.botPauseService.list(name);
+    const wholePause = pauses.find((pause) => pause.scope === WHOLE_BOT);
+
     const latest = recent[0];
-    const state: BotState = resolveBotState(latest, now, thresholds);
-    const lastFinished = recent.find(
-      (cycle) => effectiveCycleStatus(cycle, now, thresholds) !== 'running',
+    const state: BotState = applyPause(
+      resolveBotState(latest, now, thresholds),
+      !!wholePause,
     );
+    // Ticks skipped while paused carry no numbers: show the last real cycle.
+    const lastFinished = recent.find(
+      (cycle) =>
+        effectiveCycleStatus(cycle, now, thresholds) !== 'running' &&
+        !isIdlePauseCycle(cycle),
+    );
+    // Latest cycle that listed the pending invoices on Tiny.
+    const lastListing = recent.find((cycle) => cycle.total !== null);
     const lastFailed = recent.find((cycle) => cycle.lastError);
     // A cycle that failed at login never reached the invoices: keep showing
     // the list from the last cycle that went through all of them.
@@ -158,6 +175,28 @@ export class BotStatusService {
       lastSeenAt: latest?.lastReportAt ?? null,
       cron: latest?.cron ?? null,
       current: state === 'running' ? serialize(latest) : null,
+      control: controlFrom(pauses),
+      pause: {
+        paused: !!wholePause,
+        pausedAt: wholePause?.pausedAt ?? null,
+        pausedBy: wholePause?.pausedBy ?? null,
+      },
+      marketplaces: MARKETPLACES.map(({ key, label }) => {
+        const pause = pauses.find((p) => p.scope === key);
+        // Only a listing made after the pause knows how many are waiting.
+        const counted =
+          pause &&
+          lastListing &&
+          new Date(lastListing.startedAt) >= new Date(pause.pausedAt);
+        return {
+          key,
+          label,
+          paused: !!pause,
+          pausedAt: pause?.pausedAt ?? null,
+          pausedBy: pause?.pausedBy ?? null,
+          waiting: counted ? lastListing.skipped?.[key] ?? 0 : null,
+        };
+      }),
       lastCycle: lastFinished ? serialize(lastFinished) : null,
       lastError: lastFailed
         ? { at: lastFailed.lastReportAt, message: lastFailed.lastError }

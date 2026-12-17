@@ -184,6 +184,7 @@ describe('summarizeCycles', () => {
       completedCycles: 1,
       failedCycles: 1,
       interruptedCycles: 1,
+      pausedCycles: 0,
       processed: 100,
       sent: 78,
       alreadyProcessed: 10,
